@@ -1,21 +1,35 @@
+
 <!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mahzen Taşı</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#171c1b;color:#f4ead2;font-family:Arial,sans-serif}
-header{text-align:center;padding:35px 15px 20px}
+header{text-align:center;padding:30px 15px 15px}
 h1{color:#d7b66a;letter-spacing:3px;margin:0;font-size:30px}
-header p{color:#a9a18e;font-size:13px;letter-spacing:2px}
+header p{color:#a9a18e;font-size:12px;letter-spacing:2px}
 main{max-width:520px;margin:auto;padding:15px}
-.panel{background:#222a27;border:1px solid #66552f;border-radius:16px;padding:20px;margin:15px 0}
-h2{color:#d7b66a;font-size:18px;margin-top:0}
-input{width:100%;padding:14px;margin:8px 0;background:#151b19;border:1px solid #59634d;border-radius:9px;color:white;font-size:16px}
-button{width:100%;padding:15px;border:0;border-radius:9px;background:#176b48;color:white;font-size:16px;font-weight:bold;margin-top:10px}
+.panel{background:#222a27;border:1px solid #66552f;border-radius:16px;padding:18px;margin:15px 0}
+h2{color:#d7b66a;font-size:18px;margin:0 0 14px}
+input{width:100%;padding:14px;margin:7px 0;background:#151b19;border:1px solid #59634d;border-radius:9px;color:white;font-size:16px}
+button{width:100%;padding:14px;border:0;border-radius:9px;background:#176b48;color:white;font-size:15px;font-weight:bold;margin-top:9px}
+button.secondary{background:#66552f}
+button.danger{background:#8b3838}
+button:disabled{opacity:.5}
 .note{text-align:center;color:#aaa18e;font-size:12px;line-height:1.6}
+#status{color:#d7b66a;text-align:center;font-size:13px;min-height:20px}
+.seats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seat{border:1px solid #66552f;border-radius:12px;padding:14px 8px;text-align:center;background:#18221e;min-height:85px}
+.seat strong{display:block;color:#d7b66a;font-size:13px;margin-bottom:8px}
+.seat span{font-size:14px;overflow-wrap:anywhere}
+.seat.full{background:#354039;border-color:#b28c48}
+.seat button{font-size:12px;padding:9px;margin-top:8px}
+.hidden{display:none}
+#inviteLink{font-size:12px;overflow-wrap:anywhere;color:#d7b66a}
 </style>
 </head>
 <body>
@@ -23,19 +37,305 @@ button{width:100%;padding:15px;border:0;border-radius:9px;background:#176b48;col
 <h1>MAHZEN TAŞI</h1>
 <p>OKEY • ÖZEL MASA • DOST MECLİSİ</p>
 </header>
+
 <main>
-<section class="panel">
+<section class="panel" id="home">
 <h2>Yeni Masa Kur</h2>
-<input id="host" placeholder="Adın ne?">
-<button onclick="alert('Masa oluşturma bağlantısını bir sonraki adımda ekleyeceğiz.')">Masa Oluştur</button>
+<input id="hostName" maxlength="30" placeholder="Adın ne?">
+<button id="createBtn">Masa Oluştur</button>
 </section>
-<section class="panel">
+
+<section class="panel" id="joinPanel">
 <h2>Masaya Katıl</h2>
-<input id="invite" placeholder="Masa davet kodu">
-<input id="guest" placeholder="Adın ne?">
-<button onclick="alert('Masaya katılma bağlantısını bir sonraki adımda ekleyeceğiz.')">Masaya Gir</button>
+<input id="gameCode" placeholder="Masa davet kodu">
+<input id="guestName" maxlength="30" placeholder="Adın ne?">
+<button id="openBtn">Masayı Gör</button>
 </section>
+
+<section class="panel hidden" id="gamePanel">
+<h2>Mahzen Taşı Masası</h2>
 <p class="note">4 oyuncu • 3 yancı • 7 kişilik özel masa</p>
+<p id="gameIdText" class="note"></p>
+<div id="inviteLink"></div>
+<button class="secondary" id="shareBtn">Davet Bağlantısını Paylaş</button>
+
+<h2 style="margin-top:24px">Oyuncu Koltukları</h2>
+<div class="seats" id="players"></div>
+
+<h2 style="margin-top:24px">Yancı Koltukları</h2>
+<div class="seats" id="spectators"></div>
+
+<button class="danger" id="leaveBtn">Koltuğumdan Ayrıl</button>
+<button class="secondary" id="closeBtn">Masayı Kapat</button>
+</section>
+
+<p id="status"></p>
+<p class="note">Telefonu kapatmak koltuğu boşaltmaz. Koltuk, ayrılma işlemiyle boşalır.</p>
 </main>
+
+<script>
+const SUPABASE_URL = "https://yoyhpmdwmmpngjnrbqpq.supabase.co";
+const SUPABASE_KEY = "sb_publishable_bNrJ0y3IbJtvRCkFb3HIXw_GtMIX_tB";
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const $ = id => document.getElementById(id);
+let currentGame = null;
+let currentToken = null;
+let isHost = false;
+let refreshTimer = null;
+
+function message(text){
+  $("status").textContent = text;
+}
+
+function newToken(){
+  return crypto.randomUUID();
+}
+
+function validName(name){
+  return name.trim().length >= 2 && name.trim().length <= 30;
+}
+
+function savedToken(gameId){
+  return localStorage.getItem("mahzen_token_" + gameId);
+}
+
+function saveToken(gameId, token){
+  localStorage.setItem("mahzen_token_" + gameId, token);
+}
+
+async function createGame(){
+  const name = $("hostName").value.trim();
+  if(!validName(name)){
+    message("Lütfen en az 2 karakterli bir isim yaz.");
+    return;
+  }
+
+  const token = newToken();
+  message("Masa oluşturuluyor...");
+
+  const {data,error} = await db.rpc("create_game",{
+    p_host_name:name,
+    p_host_token:token
+  });
+
+  if(error){
+    message("Masa oluşturulamadı: " + error.message);
+    return;
+  }
+
+  const gameId = typeof data === "string" ? data : data?.id;
+  if(!gameId){
+    message("Masa açıldı ancak masa kodu alınamadı.");
+    return;
+  }
+
+  saveToken(gameId,token);
+  currentToken = token;
+  isHost = true;
+  await showGame(gameId);
+}
+
+async function showGame(gameId){
+  currentGame = gameId;
+  $("home").classList.add("hidden");
+  $("joinPanel").classList.add("hidden");
+  $("gamePanel").classList.remove("hidden");
+
+  const link = location.origin + location.pathname + "?game=" + encodeURIComponent(gameId);
+  $("gameIdText").textContent = "Masa kodu: " + gameId;
+  $("inviteLink").textContent = link;
+
+  $("closeBtn").classList.toggle("hidden",!isHost);
+
+  await refreshSeats();
+
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(refreshSeats,4000);
+}
+
+async function openGame(){
+  const gameId = $("gameCode").value.trim();
+  if(!gameId){
+    message("Lütfen davet kodunu yaz.");
+    return;
+  }
+  const {data,error} = await db.from("games_public")
+    .select("id,status")
+    .eq("id",gameId)
+    .maybeSingle();
+
+  if(error || !data){
+    message("Masa bulunamadı.");
+    return;
+  }
+  if(data.status !== "open"){
+    message("Bu masa artık açık değil.");
+    return;
+  }
+
+  currentToken = savedToken(gameId);
+  isHost = !!currentToken && localStorage.getItem("mahzen_host_" + gameId) === "yes";
+  await showGame(gameId);
+}
+
+async function refreshSeats(){
+  if(!currentGame) return;
+
+  const {data,error} = await db.from("seats_public")
+    .select("id,game_id,seat_type,seat_number,player_name")
+    .eq("game_id",currentGame)
+    .order("seat_number");
+
+  if(error){
+    message("Koltuklar yüklenemedi: " + error.message);
+    return;
+  }
+
+  renderSeats("player",4,"players",data || []);
+  renderSeats("spectator",3,"spectators",data || []);
+}
+
+function renderSeats(type,count,target,rows){
+  const container = $(target);
+  container.innerHTML = "";
+
+  for(let i=1;i<=count;i++){
+    const seat = rows.find(s => s.seat_type === type && Number(s.seat_number) === i);
+    const div = document.createElement("div");
+    div.className = "seat" + (seat ? " full" : "");
+
+    const title = document.createElement("strong");
+    title.textContent = (type === "player" ? "Oyuncu " : "Yancı ") + i;
+    div.appendChild(title);
+
+    const name = document.createElement("span");
+    name.textContent = seat ? seat.player_name : "Boş koltuk";
+    div.appendChild(name);
+
+    if(!seat){
+      const btn = document.createElement("button");
+      btn.textContent = "Otur";
+      btn.onclick = () => takeSeat(type,i);
+      div.appendChild(btn);
+    }
+    container.appendChild(div);
+  }
+}
+
+async function takeSeat(type,number){
+  if(!currentGame) return;
+
+  if(!currentToken){
+    const name = $("guestName").value.trim();
+    if(!validName(name)){
+      message("Önce adını yazmalısın.");
+      return;
+    }
+    currentToken = newToken();
+    window.pendingName = name;
+  }
+
+  const name = window.pendingName || $("hostName").value.trim() || $("guestName").value.trim();
+  if(!validName(name)){
+    message("Oyuncu adını kontrol et.");
+    return;
+  }
+
+  message("Koltuğa oturuluyor...");
+
+  const {error} = await db.rpc("join_game",{
+    p_game_id:currentGame,
+    p_seat_type:type,
+    p_seat_number:number,
+    p_player_name:name,
+    p_join_token:currentToken
+  });
+
+  if(error){
+    message("Koltuğa oturulamadı: " + error.message);
+    return;
+  }
+
+  saveToken(currentGame,currentToken);
+  window.pendingName = null;
+  message("Koltuğa oturdun!");
+  await refreshSeats();
+}
+
+async function leaveSeat(){
+  if(!currentGame || !currentToken){
+    message("Bu cihazda ayrılma anahtarı bulunamadı.");
+    return;
+  }
+
+  if(!confirm("Koltuğundan ayrılmak istiyor musun?")) return;
+
+  const {error} = await db.rpc("leave_game",{
+    p_game_id:currentGame,
+    p_join_token:currentToken
+  });
+
+  if(error){
+    message("Ayrılma işlemi başarısız: " + error.message);
+    return;
+  }
+
+  localStorage.removeItem("mahzen_token_" + currentGame);
+  currentToken = null;
+  message("Koltuğun boşaltıldı.");
+  await refreshSeats();
+}
+
+async function closeGame(){
+  if(!currentGame || !currentToken) return;
+  if(!confirm("Masayı tamamen kapatmak istiyor musun?")) return;
+
+  const {error} = await db.rpc("close_game",{
+    p_game_id:currentGame,
+    p_host_token:currentToken
+  });
+
+  if(error){
+    message("Masa kapatılamadı: " + error.message);
+    return;
+  }
+
+  clearInterval(refreshTimer);
+  message("Masa kapatıldı.");
+  $("gamePanel").classList.add("hidden");
+  $("home").classList.remove("hidden");
+  $("joinPanel").classList.remove("hidden");
+}
+
+async function shareLink(){
+  const link = location.origin + location.pathname + "?game=" + encodeURIComponent(currentGame);
+  if(navigator.share){
+    try{
+      await navigator.share({title:"Mahzen Taşı",text:"Masamıza katıl!",url:link});
+    }catch(e){}
+  }else{
+    try{
+      await navigator.clipboard.writeText(link);
+      message("Davet bağlantısı kopyalandı.");
+    }catch(e){
+      message(link);
+    }
+  }
+}
+
+$("createBtn").onclick = createGame;
+$("openBtn").onclick = openGame;
+$("leaveBtn").onclick = leaveSeat;
+$("closeBtn").onclick = closeGame;
+$("shareBtn").onclick = shareLink;
+
+const params = new URLSearchParams(location.search);
+const inviteGame = params.get("game");
+if(inviteGame){
+  $("gameCode").value = inviteGame;
+}
+</script>
 </body>
 </html>
